@@ -6,7 +6,7 @@ Backend-only FastAPI service for SINAMONT's internal Forward Deployed Engineerin
 
 This backend repository is connected to Render for API deployment. Render builds the Dockerfile remotely; Docker does not need to be installed on the developer's computer. Keep `CORS_ORIGINS` set to `http://localhost:5173,http://127.0.0.1:5173` for the local UI. Health is `/health`, API routes are under `/api/v1`, and OpenAPI is `/docs`.
 
-Set `JWT_SECRET` (Render's generated value is suitable) and `DATABASE_URL`. Add `OPENAI_API_KEY` and/or `ANTHROPIC_API_KEY` to the Render service only if that provider will run evaluations. Provider keys remain server-side. Existing service accounts can be created in the Render Shell with `python -m app.bootstrap`; this is idempotent and never overwrites an existing account password.
+Set `JWT_SECRET` (Render's generated value is suitable) and `DATABASE_URL`. Add `OPENAI_API_KEY` and/or `ANTHROPIC_API_KEY` to the Render service only if that provider will run evaluations. Provider keys remain server-side. Create missing accounts in the Render Shell with `python -m app.bootstrap`. If an existing account's password is mismatched, `python -m app.bootstrap --reset-existing` explicitly resets only the accounts entered in that run; without that flag, existing passwords remain unchanged.
 
 ## Local API development
 
