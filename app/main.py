@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from . import models  # noqa: F401 - register every table before creating schema
 from .api import router
+from .bootstrap_env import bootstrap_from_environment
 from .config import settings
 from .database import Base, engine
 from .database import SessionLocal
@@ -34,6 +35,7 @@ def initialize():
             status="failed", error="API restarted while this trial run was in progress", finished_at=datetime.now(timezone.utc)))
         db.execute(update(Trial).where(Trial.status == "running").values(
             status="failed", error="API restarted while this trial was in progress", outcome={"passed": False, "graded": False}, finished_at=datetime.now(timezone.utc)))
+    bootstrap_from_environment()
 
 
 async def evaluation_worker():

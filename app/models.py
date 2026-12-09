@@ -266,3 +266,11 @@ class AuditEvent(Base):
     event: Mapped[str] = mapped_column(String(80), nullable=False)
     details: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class BootstrapEvent(Base):
+    """Idempotency marker for one-time Render environment-based account setup."""
+    __tablename__ = "bootstrap_events"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    bootstrap_id: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

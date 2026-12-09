@@ -6,7 +6,26 @@ Backend-only FastAPI service for SINAMONT's internal Forward Deployed Engineerin
 
 This backend repository is connected to Render for API deployment. Render builds the Dockerfile remotely; Docker does not need to be installed on the developer's computer. Keep `CORS_ORIGINS` set to `http://localhost:5173,http://127.0.0.1:5173` for the local UI. Health is `/health`, API routes are under `/api/v1`, and OpenAPI is `/docs`.
 
-Set `JWT_SECRET` (Render's generated value is suitable) and `DATABASE_URL`. Add `OPENAI_API_KEY` and/or `ANTHROPIC_API_KEY` to the Render service only if that provider will run evaluations. Provider keys remain server-side. Create missing accounts in the Render Shell with `python -m app.bootstrap`. If an existing account's password is mismatched, `python -m app.bootstrap --reset-existing` explicitly resets only the accounts entered in that run; without that flag, existing passwords remain unchanged.
+Set `JWT_SECRET` (Render's generated value is suitable) and `DATABASE_URL`. Add `OPENAI_API_KEY` and/or `ANTHROPIC_API_KEY` to the Render service only if that provider will run evaluations. Provider keys remain server-side.
+
+### One-time account setup without Shell
+
+For a Render Free service, accounts can be created during API startup using the service's **Environment** settings. Add these variables in the Render dashboard, then choose **Save and deploy**:
+
+| Key | Value |
+| --- | --- |
+| `SINAMONT_BOOTSTRAP_ID` | A unique label, for example `sinamont-initial-accounts-2026-12` |
+| `SINAMONT_BOOTSTRAP_ORG` | `SINAMONT org` |
+| `SINAMONT_BOOTSTRAP_ADMIN_EMAIL` | `umar@sinamont.com` |
+| `SINAMONT_BOOTSTRAP_ADMIN_NAME` | `Umar` |
+| `SINAMONT_BOOTSTRAP_ADMIN_PASSWORD` | A new password of at least 12 characters |
+| `SINAMONT_BOOTSTRAP_SECOND_EMAIL` | `khalid@sinamont.com` |
+| `SINAMONT_BOOTSTRAP_SECOND_NAME` | `Khalid` |
+| `SINAMONT_BOOTSTRAP_SECOND_ROLE` | `SME Reviewer` |
+| `SINAMONT_BOOTSTRAP_SECOND_PASSWORD` | A new password of at least 12 characters |
+| `SINAMONT_BOOTSTRAP_RESET_EXISTING` | `true` to reset existing matching accounts |
+
+The service creates or updates these accounts once per bootstrap ID, stores only password hashes, and records a non-secret completion marker in the database. After the deployment becomes healthy, remove all `SINAMONT_BOOTSTRAP_*` variables from Render and save; the completion marker prevents the setup from running again. Keep `JWT_SECRET` and `DATABASE_URL` unchanged. Changing the bootstrap ID intentionally starts a new setup operation.
 
 ## Local API development
 

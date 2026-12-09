@@ -1,11 +1,72 @@
 import unittest
 from types import SimpleNamespace
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
 
 from app.api import evaluate_acceptance, grade_deterministic
+from app.database import Base
+from app.bootstrap_env import apply_environment_bootstrap
+from app.models import Organization, User
 from app.runner import allowed_tools, fixture_read
+from app.security import verify_password
 
 
 class WorkbenchLogicTests(unittest.TestCase):
+    def test_environment_bootstrap_creates_accounts_once(self):
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        env = {
+            "SINAMONT_BOOTSTRAP_ID": "test-setup-v1",
+            "SINAMONT_BOOTSTRAP_ORG": "SINAMONT org",
+            "SINAMONT_BOOTSTRAP_ADMIN_EMAIL": "umar@sinamont.com",
+            "SINAMONT_BOOTSTRAP_ADMIN_NAME": "Umar",
+            "SINAMONT_BOOTSTRAP_ADMIN_PASSWORD": "Admin-password-123!",
+            "SINAMONT_BOOTSTRAP_SECOND_EMAIL": "khalid@sinamont.com",
+            "SINAMONT_BOOTSTRAP_SECOND_NAME": "Khalid",
+            "SINAMONT_BOOTSTRAP_SECOND_ROLE": "SME Reviewer",
+            "SINAMONT_BOOTSTRAP_SECOND_PASSWORD": "Reviewer-password-123!",
+        }
+        with Session(engine) as db, db.begin():
+            self.assertTrue(apply_environment_bootstrap(db, env))
+        with Session(engine) as db:
+            org = db.scalar(select(Organization).where(Organization.name == "SINAMONT org"))
+            umar = db.scalar(select(User).where(User.email == "umar@sinamont.com"))
+            khalid = db.scalar(select(User).where(User.email == "khalid@sinamont.com"))
+            self.assertIsNotNone(org)
+            self.assertEqual(umar.organization_id, org.id)
+            self.assertEqual(umar.role, "Administrator")
+            self.assertTrue(verify_password(env["SINAMONT_BOOTSTRAP_ADMIN_PASSWORD"], umar.password_hash))
+            self.assertEqual(khalid.role, "SME Reviewer")
+            self.assertTrue(verify_password(env["SINAMONT_BOOTSTRAP_SECOND_PASSWORD"], khalid.password_hash))
+            env["SINAMONT_BOOTSTRAP_ADMIN_PASSWORD"] = "A-different-password-123!"
+            self.assertFalse(apply_environment_bootstrap(db, env))
+            self.assertTrue(verify_password("Admin-password-123!", umar.password_hash))
+
+    def test_environment_bootstrap_requires_explicit_reset_for_existing_account(self):
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        env = {
+            "SINAMONT_BOOTSTRAP_ID": "test-reset-v1",
+            "SINAMONT_BOOTSTRAP_ORG": "SINAMONT org",
+            "SINAMONT_BOOTSTRAP_ADMIN_EMAIL": "umar@sinamont.com",
+            "SINAMONT_BOOTSTRAP_ADMIN_NAME": "Umar",
+            "SINAMONT_BOOTSTRAP_ADMIN_PASSWORD": "New-password-123!",
+            "SINAMONT_BOOTSTRAP_RESET_EXISTING": "true",
+        }
+        with Session(engine) as db, db.begin():
+            org = Organization(name="SINAMONT org")
+            db.add(org)
+            db.flush()
+            db.add(User(organization_id=org.id, email="umar@sinamont.com", name="Umar", role="Viewer",
+                        password_hash="old-hash", active=False))
+        with Session(engine) as db, db.begin():
+            self.assertTrue(apply_environment_bootstrap(db, env))
+        with Session(engine) as db:
+            umar = db.scalar(select(User).where(User.email == "umar@sinamont.com"))
+            self.assertEqual(umar.role, "Administrator")
+            self.assertTrue(umar.active)
+            self.assertTrue(verify_password("New-password-123!", umar.password_hash))
+
     def test_deterministic_nested_equality(self):
         grader = SimpleNamespace(config={"path": "result.status", "operator": "equals", "expected": "ok"})
         score, explanation = grade_deterministic(grader, {"result": {"status": "ok"}}, [])
