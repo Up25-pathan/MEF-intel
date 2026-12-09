@@ -1,8 +1,10 @@
 from datetime import datetime, timezone
 from uuid import uuid4
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
+
 from .database import Base
 
 PORTABLE_JSON = JSON().with_variant(JSONB, "postgresql")
@@ -17,6 +19,7 @@ def now() -> datetime:
 
 
 class Organization(Base):
+    """The existing SINAMONT organization is retained as the internal workspace."""
     __tablename__ = "organizations"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     name: Mapped[str] = mapped_column(String(180), nullable=False)
@@ -36,206 +39,221 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
-class Facility(Base):
-    __tablename__ = "facilities"
+class Project(Base):
+    __tablename__ = "projects"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    name: Mapped[str] = mapped_column(String(180), nullable=False)
-    address: Mapped[str | None] = mapped_column(String(500))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-
-
-class Process(Base):
-    __tablename__ = "processes"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    client_name: Mapped[str | None] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text)
-    parameters: Mapped[list] = mapped_column(PORTABLE_JSON, default=list)
-    active: Mapped[bool] = mapped_column(Boolean, default=True)
-
-
-class Machine(Base):
-    __tablename__ = "machines"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    facility_id: Mapped[str | None] = mapped_column(ForeignKey("facilities.id"))
-    name: Mapped[str] = mapped_column(String(180), nullable=False)
-    manufacturer: Mapped[str | None] = mapped_column(String(180))
-    model: Mapped[str | None] = mapped_column(String(180))
-    category: Mapped[str | None] = mapped_column(String(120))
-    machine_type: Mapped[str | None] = mapped_column(String(120))
-    installed_power_kw: Mapped[float | None] = mapped_column(Float)
-    capacity: Mapped[str | None] = mapped_column(String(180))
-    operating_hours: Mapped[float | None] = mapped_column(Float)
-    status: Mapped[str] = mapped_column(String(40), default="Operational")
-    maintenance: Mapped[list] = mapped_column(PORTABLE_JSON, default=list)
-
-
-class Product(Base):
-    __tablename__ = "products"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    name: Mapped[str] = mapped_column(String(180), nullable=False)
-    code: Mapped[str | None] = mapped_column(String(100))
-    description: Mapped[str | None] = mapped_column(Text)
-
-
-class KPIDefinition(Base):
-    __tablename__ = "kpi_definitions"
-    __table_args__ = (UniqueConstraint("organization_id", "kpi_key", "version"),)
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    kpi_key: Mapped[str] = mapped_column(String(36), index=True)
-    name: Mapped[str] = mapped_column(String(180), nullable=False)
-    version: Mapped[int] = mapped_column(Integer, default=1)
-    description: Mapped[str | None] = mapped_column(Text)
-    category: Mapped[str] = mapped_column(String(100), nullable=False)
-    unit: Mapped[str] = mapped_column(String(40), nullable=False)
-    input_type: Mapped[str] = mapped_column(String(30), default="number")
-    formula: Mapped[dict | None] = mapped_column(PORTABLE_JSON)
-    minimum: Mapped[float | None] = mapped_column(Float)
-    maximum: Mapped[float | None] = mapped_column(Float)
-    target: Mapped[float | None] = mapped_column(Float)
-    direction: Mapped[str] = mapped_column(String(30), default="higher")
-    weight: Mapped[float] = mapped_column(Float, default=1)
-    mandatory: Mapped[bool] = mapped_column(Boolean, default=False)
-    processes: Mapped[list] = mapped_column(PORTABLE_JSON, default=list)
-    active: Mapped[bool] = mapped_column(Boolean, default=True)
-
-
-class Template(Base):
-    __tablename__ = "templates"
-    __table_args__ = (UniqueConstraint("organization_id", "template_key", "version"),)
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    template_key: Mapped[str] = mapped_column(String(36), index=True)
-    version: Mapped[int] = mapped_column(Integer, default=1)
-    name: Mapped[str] = mapped_column(String(180), nullable=False)
-    category: Mapped[str] = mapped_column(String(100), nullable=False)
-    process_id: Mapped[str | None] = mapped_column(ForeignKey("processes.id"))
-    evaluation_type: Mapped[str] = mapped_column(String(60), default="Complete")
-    sections: Mapped[list] = mapped_column(PORTABLE_JSON, default=list)
-    scoring_method: Mapped[str] = mapped_column(String(40), default="weighted")
-    approval_required: Mapped[bool] = mapped_column(Boolean, default=False)
-    status: Mapped[str] = mapped_column(String(30), default="draft")
-    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-
-
-class Evaluation(Base):
-    __tablename__ = "evaluations"
-    __table_args__ = (UniqueConstraint("organization_id", "evaluation_number"),)
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    evaluation_number: Mapped[str] = mapped_column(String(32), index=True)
-    name: Mapped[str] = mapped_column(String(180), nullable=False)
-    company: Mapped[str | None] = mapped_column(String(180))
-    facility_id: Mapped[str | None] = mapped_column(ForeignKey("facilities.id"))
-    department: Mapped[str | None] = mapped_column(String(120))
-    product_id: Mapped[str | None] = mapped_column(ForeignKey("products.id"))
-    process_id: Mapped[str | None] = mapped_column(ForeignKey("processes.id"))
-    machine_id: Mapped[str | None] = mapped_column(ForeignKey("machines.id"))
-    evaluator_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
-    evaluation_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    evaluation_type: Mapped[str] = mapped_column(String(60), default="Complete")
-    template_key: Mapped[str | None] = mapped_column(String(36))
-    template_version: Mapped[int | None] = mapped_column(Integer)
-    template_snapshot: Mapped[dict] = mapped_column(PORTABLE_JSON, nullable=False)
-    formula_version: Mapped[str] = mapped_column(String(30), default="1.0")
-    status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
-    result: Mapped[dict | None] = mapped_column(PORTABLE_JSON)
-    remarks: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(32), default="active")
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
 
-class Measurement(Base):
-    __tablename__ = "measurements"
+class UseCase(Base):
+    __tablename__ = "use_cases"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    evaluation_id: Mapped[str] = mapped_column(ForeignKey("evaluations.id", ondelete="CASCADE"), index=True)
-    kpi_definition_id: Mapped[str | None] = mapped_column(ForeignKey("kpi_definitions.id"))
-    kpi_key: Mapped[str] = mapped_column(String(36), nullable=False)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(220), nullable=False)
+    problem: Mapped[str] = mapped_column(Text, nullable=False)
+    business_owner: Mapped[str | None] = mapped_column(String(180))
+    status: Mapped[str] = mapped_column(String(32), default="intake", index=True)
+    priority: Mapped[str] = mapped_column(String(16), default="medium")
+    readiness: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    current_state: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    target_state: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class UseCaseRevision(Base):
+    __tablename__ = "use_case_revisions"
+    __table_args__ = (UniqueConstraint("use_case_id", "version"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    use_case_id: Mapped[str] = mapped_column(ForeignKey("use_cases.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    requirements: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AcceptanceCriteria(Base):
+    __tablename__ = "acceptance_criteria"
+    __table_args__ = (UniqueConstraint("use_case_id", "version"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    use_case_id: Mapped[str] = mapped_column(ForeignKey("use_cases.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    criteria: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    locked_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AgentVersion(Base):
+    __tablename__ = "agent_versions"
+    __table_args__ = (UniqueConstraint("use_case_id", "version"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    use_case_id: Mapped[str] = mapped_column(ForeignKey("use_cases.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
     name: Mapped[str] = mapped_column(String(180), nullable=False)
-    value: Mapped[float | None] = mapped_column(Float)
-    unit: Mapped[str] = mapped_column(String(40), nullable=False)
-    target: Mapped[float | None] = mapped_column(Float)
-    direction: Mapped[str] = mapped_column(String(30), default="higher")
-    weight: Mapped[float] = mapped_column(Float, default=1)
-    mandatory: Mapped[bool] = mapped_column(Boolean, default=False)
-    operator_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
-    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    sample_count: Mapped[int] = mapped_column(Integer, default=1)
-    source: Mapped[str] = mapped_column(String(30), default="manual")
-    metadata_json: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    provider: Mapped[str] = mapped_column(String(24), nullable=False)
+    model: Mapped[str] = mapped_column(String(120), nullable=False)
+    instructions: Mapped[str] = mapped_column(Text, nullable=False)
+    settings: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    tools: Mapped[list] = mapped_column(PORTABLE_JSON, default=list)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
-class Inspection(Base):
-    __tablename__ = "inspections"
+class EvalSuite(Base):
+    __tablename__ = "eval_suites"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    evaluation_id: Mapped[str] = mapped_column(ForeignKey("evaluations.id", ondelete="CASCADE"), index=True)
-    characteristic: Mapped[str] = mapped_column(String(180), nullable=False)
-    nominal: Mapped[float | None] = mapped_column(Float)
-    lower_spec: Mapped[float | None] = mapped_column(Float)
-    upper_spec: Mapped[float | None] = mapped_column(Float)
-    unit: Mapped[str] = mapped_column(String(40), nullable=False)
-    values: Mapped[list] = mapped_column(PORTABLE_JSON, default=list)
-    result: Mapped[str] = mapped_column(String(30), default="pending")
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    use_case_id: Mapped[str] = mapped_column(ForeignKey("use_cases.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), default="capability")
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
-class Defect(Base):
-    __tablename__ = "defects"
+class SuiteVersion(Base):
+    __tablename__ = "suite_versions"
+    __table_args__ = (UniqueConstraint("suite_id", "version"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    suite_id: Mapped[str] = mapped_column(ForeignKey("eval_suites.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="draft")
+    thresholds: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    frozen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class TaskCase(Base):
+    __tablename__ = "task_cases"
+    __table_args__ = (UniqueConstraint("suite_version_id", "case_key"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    suite_version_id: Mapped[str] = mapped_column(ForeignKey("suite_versions.id", ondelete="CASCADE"), index=True)
+    case_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    title: Mapped[str] = mapped_column(String(220), nullable=False)
+    category: Mapped[str] = mapped_column(String(80), default="normal")
+    task_input: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    expected_output: Mapped[dict | None] = mapped_column(PORTABLE_JSON)
+    rationale: Mapped[str | None] = mapped_column(Text)
+    tool_fixtures: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class GraderSpec(Base):
+    __tablename__ = "grader_specs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    suite_version_id: Mapped[str] = mapped_column(ForeignKey("suite_versions.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    grader_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    required: Mapped[bool] = mapped_column(Boolean, default=True)
+    weight: Mapped[float] = mapped_column(Float, default=1.0)
+    config: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EvalRun(Base):
+    __tablename__ = "eval_runs"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    evaluation_id: Mapped[str] = mapped_column(ForeignKey("evaluations.id", ondelete="CASCADE"), index=True)
-    category: Mapped[str] = mapped_column(String(120), nullable=False)
-    quantity: Mapped[int] = mapped_column(Integer, default=1)
-    disposition: Mapped[str] = mapped_column(String(40), default="unreviewed")
-    notes: Mapped[str | None] = mapped_column(Text)
+    suite_version_id: Mapped[str] = mapped_column(ForeignKey("suite_versions.id"), index=True)
+    agent_version_id: Mapped[str] = mapped_column(ForeignKey("agent_versions.id"), index=True)
+    criteria_version_id: Mapped[str | None] = mapped_column(ForeignKey("acceptance_criteria.id"))
+    requested_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
+    repetitions: Mapped[int] = mapped_column(Integer, default=1)
+    summary: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class ImprovementAction(Base):
-    __tablename__ = "improvement_actions"
+class Trial(Base):
+    __tablename__ = "trials"
+    __table_args__ = (UniqueConstraint("run_id", "case_id", "repetition"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    run_id: Mapped[str] = mapped_column(ForeignKey("eval_runs.id", ondelete="CASCADE"), index=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("task_cases.id"), index=True)
+    repetition: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
+    output: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    outcome: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    metrics: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TraceEvent(Base):
+    __tablename__ = "trace_events"
+    __table_args__ = (UniqueConstraint("trial_id", "sequence"), Index("ix_trace_trial_sequence", "trial_id", "sequence"))
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    trial_id: Mapped[str] = mapped_column(ForeignKey("trials.id", ondelete="CASCADE"), index=True)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    payload: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Grade(Base):
+    __tablename__ = "grades"
+    __table_args__ = (UniqueConstraint("trial_id", "grader_id"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    trial_id: Mapped[str] = mapped_column(ForeignKey("trials.id", ondelete="CASCADE"), index=True)
+    grader_id: Mapped[str | None] = mapped_column(ForeignKey("grader_specs.id"))
+    grader_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    grader_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    score: Mapped[float | None] = mapped_column(Float)
+    explanation: Mapped[str | None] = mapped_column(Text)
+    details: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    reviewer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ReleaseDecision(Base):
+    __tablename__ = "release_decisions"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    evaluation_id: Mapped[str] = mapped_column(ForeignKey("evaluations.id"), index=True)
-    finding: Mapped[str] = mapped_column(Text, nullable=False)
+    use_case_id: Mapped[str] = mapped_column(ForeignKey("use_cases.id", ondelete="CASCADE"), index=True)
+    criteria_version_id: Mapped[str] = mapped_column(ForeignKey("acceptance_criteria.id"))
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
     evidence: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
-    root_cause: Mapped[str | None] = mapped_column(Text)
-    recommended_action: Mapped[str] = mapped_column(Text, nullable=False)
-    assignee_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
-    priority: Mapped[str] = mapped_column(String(20), default="medium")
-    due_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    status: Mapped[str] = mapped_column(String(30), default="open")
-    verification: Mapped[str | None] = mapped_column(Text)
+    approver_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
-class Approval(Base):
-    __tablename__ = "approvals"
+class Asset(Base):
+    __tablename__ = "assets"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    evaluation_id: Mapped[str] = mapped_column(ForeignKey("evaluations.id"), index=True)
-    reviewer_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
-    decision: Mapped[str] = mapped_column(String(30), nullable=False)
-    comments: Mapped[str | None] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    version: Mapped[str] = mapped_column(String(32), default="0.1.0")
+    maturity: Mapped[str] = mapped_column(String(32), default="experimental")
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    description: Mapped[str | None] = mapped_column(Text)
+    known_limitations: Mapped[list] = mapped_column(PORTABLE_JSON, default=list)
+    validation: Mapped[dict] = mapped_column(PORTABLE_JSON, default=dict)
+    ip_classification: Mapped[str] = mapped_column(String(32), default="company_owned")
+    status: Mapped[str] = mapped_column(String(16), default="active")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-
-
-class Attachment(Base):
-    __tablename__ = "attachments"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    evaluation_id: Mapped[str] = mapped_column(ForeignKey("evaluations.id", ondelete="CASCADE"), index=True)
-    uploaded_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
-    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    media_type: Mapped[str] = mapped_column(String(120), nullable=False)
-    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
-    storage_key: Mapped[str] = mapped_column(String(500), nullable=False)
-    checksum_sha256: Mapped[str | None] = mapped_column(String(64))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
 
 class AuditEvent(Base):

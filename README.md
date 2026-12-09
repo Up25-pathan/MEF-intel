@@ -1,23 +1,19 @@
-# SINAMONT API
+# SINAMONT Applied AI Workbench API
 
-Backend-only FastAPI service for SINAMONT Manufacturing Intelligence. The frontend is intentionally not included in this repository. Deploy this service on Render, then configure the frontend to call its public URL with `/api/v1`.
+Backend-only FastAPI service for SINAMONT's internal Forward Deployed Engineering delivery and evaluation workbench. The React frontend remains local and calls this API; frontend files are intentionally excluded from this repository.
 
-## Deploy on Render
+## Render deployment
 
-This repository includes a `render.yaml` Blueprint for a public Docker web service, managed PostgreSQL, and a persistent evidence disk. In Render, choose **New → Blueprint**, select this repository, and deploy the Blueprint.
+This backend repository is connected to Render for API deployment. Render builds the Dockerfile remotely; Docker does not need to be installed on the developer's computer. Keep `CORS_ORIGINS` set to `http://localhost:5173,http://127.0.0.1:5173` for the local UI. Health is `/health`, API routes are under `/api/v1`, and OpenAPI is `/docs`.
 
-After the deploy completes:
+Set `JWT_SECRET` (Render's generated value is suitable) and `DATABASE_URL`. Add `OPENAI_API_KEY` and/or `ANTHROPIC_API_KEY` to the Render service only if that provider will run evaluations. Provider keys remain server-side. Existing service accounts can be created in the Render Shell with `python -m app.bootstrap`; this is idempotent and never overwrites an existing account password.
 
-1. Set `CORS_ORIGINS` on the web service to the exact public origin of the frontend (for example, `https://your-frontend.example`). Use comma-separated origins if the frontend has multiple legitimate domains.
-2. Open the web service Shell and run `python -m app.bootstrap` to create the organization and Administrator. Choose the optional second account prompt to add another user during first-run setup.
-3. Point the frontend's API URL at `https://<service>.onrender.com/api/v1` and rebuild/redeploy that frontend.
+## Local API development
 
-The Blueprint generates `JWT_SECRET` and connects `DATABASE_URL` to the managed database. Uploaded evidence is stored under `/var/data/uploads` on the persistent disk. Keep both services and the database in the same region. The disk requires a paid web service and keeps this service at one instance.
+Use Python 3.12+. In a virtual environment, run `pip install -e .`, configure a unique `JWT_SECRET` (32+ characters) and a local `DATABASE_URL`, then run `uvicorn app.main:app --reload --host 127.0.0.1 --port 8000`.
 
-## Local development
+## Data safety
 
-Use Python 3.12+, create a virtual environment, then install this package with `pip install -e .`. Set `JWT_SECRET` to a unique secret with at least 32 characters and set `DATABASE_URL` (SQLite works for local development). Start the API with `uvicorn app.main:app --reload --host 127.0.0.1 --port 8000`. The health endpoint is `/health`; OpenAPI docs are at `/docs`.
+Startup creates new workbench tables and retains compatible organizations, users and audit rows. It does not remove the old manufacturing tables. Inventory and back up the Render database before any legacy cleanup; this repository does not run destructive database migrations automatically.
 
-## Repository contents
-
-This repository contains only the API package, its container/deployment configuration, and this documentation. It contains no frontend assets, `.env` file, local database, uploaded evidence, or pre-populated operational records.
+Evaluation runs require locked acceptance criteria and frozen suites. Agent tools are restricted to per-case fixture reads. No seeded clients, benchmark scores or fabricated runs are included.
