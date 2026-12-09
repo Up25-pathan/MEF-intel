@@ -9,8 +9,6 @@ class Settings(BaseSettings):
     jwt_secret: str = ""
     access_token_minutes: int = 30
     cors_origins: str = "http://localhost:5173"
-    storage_root: str = "./uploads"
-    static_root: str = "frontend/dist"
 
     @field_validator("database_url", mode="before")
     @classmethod

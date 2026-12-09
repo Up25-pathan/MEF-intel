@@ -6,7 +6,7 @@ import time
 from types import SimpleNamespace
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from .database import SessionLocal
 from .models import AcceptanceCriteria, AgentVersion, EvalRun, Grade, GraderSpec, SuiteVersion, TaskCase, TraceEvent, Trial
 from .api import grade_deterministic
@@ -105,9 +105,10 @@ def emit(db,trial,sequence,kind,payload):db.add(TraceEvent(trial_id=trial.id,seq
 def execute(run_id):
     db=SessionLocal()
     try:
+        claimed=db.execute(update(EvalRun).where(EvalRun.id==run_id,EvalRun.status=="queued").values(status="running",started_at=now()))
+        db.commit()
+        if claimed.rowcount != 1:return
         run=db.get(EvalRun,run_id)
-        if not run or run.status!="queued":return
-        run.status="running";run.started_at=now();db.commit()
         version=db.get(SuiteVersion,run.suite_version_id);agent=db.get(AgentVersion,run.agent_version_id)
         cases=db.scalars(select(TaskCase).where(TaskCase.suite_version_id==version.id).order_by(TaskCase.case_key)).all()
         graders=db.scalars(select(GraderSpec).where(GraderSpec.suite_version_id==version.id)).all();success={}
@@ -126,17 +127,19 @@ def execute(run_id):
                     if grader.grader_type=="deterministic":
                         score,explanation=grade_deterministic(grader,output,recorded)
                         if score is None:raise ValueError(f"Unsupported deterministic grader configuration: {grader.name}")
-                        db.add(Grade(trial_id=trial.id,grader_id=grader.id,grader_name=grader.name,grader_type="deterministic",status="passed" if score>=1 else "failed",score=score,explanation=explanation))
-                        scores.append((score,grader.weight,grader.required))
+                        threshold=float((grader.config or {}).get("pass_threshold",1.0))
+                        db.add(Grade(trial_id=trial.id,grader_id=grader.id,grader_name=grader.name,grader_type="deterministic",status="passed" if score>=threshold else "failed",score=score,explanation=explanation))
+                        scores.append((score,grader.weight,grader.required,threshold))
                     elif grader.grader_type=="model":
                         score,explanation,usage=model_grade(agent,grader,case,output);event("model_grade",{"grader":grader.name,"score":score,"usage":usage})
-                        db.add(Grade(trial_id=trial.id,grader_id=grader.id,grader_name=grader.name,grader_type="model",status="passed" if score>=1 else "failed",score=score,explanation=explanation,details={"usage":usage}))
-                        scores.append((score,grader.weight,grader.required));metrics["input_tokens"]+=usage.get("input_tokens",0);metrics["output_tokens"]+=usage.get("output_tokens",0)
+                        threshold=float((grader.config or {}).get("pass_threshold",1.0))
+                        db.add(Grade(trial_id=trial.id,grader_id=grader.id,grader_name=grader.name,grader_type="model",status="passed" if score>=threshold else "failed",score=score,explanation=explanation,details={"usage":usage}))
+                        scores.append((score,grader.weight,grader.required,threshold));metrics["input_tokens"]+=usage.get("input_tokens",0);metrics["output_tokens"]+=usage.get("output_tokens",0)
                     elif grader.grader_type=="human":db.add(Grade(trial_id=trial.id,grader_id=grader.id,grader_name=grader.name,grader_type="human",status="pending"))
-                required=[s for s in scores if s[2]];weights=sum(w for _,w,_ in scores)
+                required=[s for s in scores if s[2]];weights=sum(w for _,w,_,_ in scores)
                 needs_human=any(g.required and g.grader_type=="human" for g in graders)
-                passed=False if any(s<1 for s,_,_ in required) else (None if needs_human or not required else True)
-                trial.outcome={"passed":passed,"graded":bool(scores),"weighted_score":sum(s*w for s,w,_ in scores)/weights if weights else None}
+                passed=False if any(score<threshold for score,_,_,threshold in required) else (None if needs_human or not required else True)
+                trial.outcome={"passed":passed,"graded":bool(scores),"weighted_score":sum(score*weight for score,weight,_,_ in scores)/weights if weights else None}
                 success.setdefault(case.id,[]).append(trial.outcome["passed"] is True)
                 metrics["latency_ms"]=int((time.perf_counter()-started)*1000)
                 rates=agent.settings or {};ip=rates.get("input_cost_per_million");op=rates.get("output_cost_per_million")

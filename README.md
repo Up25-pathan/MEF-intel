@@ -14,6 +14,6 @@ Use Python 3.12+. In a virtual environment, run `pip install -e .`, configure a 
 
 ## Data safety
 
-Startup creates new workbench tables and retains compatible organizations, users and audit rows. It does not remove the old manufacturing tables. Inventory and back up the Render database before any legacy cleanup; this repository does not run destructive database migrations automatically.
+Startup creates new workbench tables and retains compatible organizations, users and audit rows. It does not remove the old manufacturing tables. Inventory and back up the Render database before any legacy cleanup; this repository does not run destructive database migrations automatically. The Blueprint still references the previous persistent disk until its contents are inventoried; this app no longer stores uploads there.
 
 Evaluation runs require locked acceptance criteria and frozen suites. Agent tools are restricted to per-case fixture reads. No seeded clients, benchmark scores or fabricated runs are included.

@@ -3,7 +3,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -334,6 +334,11 @@ def add_case(identity: str, data: CaseIn, db: Session = Depends(get_db), user: U
 def add_grader(identity: str, data: GraderIn, db: Session = Depends(get_db), user: User = Depends(require_roles(*WRITERS))):
     suite = scoped(db, EvalSuite, identity, user.organization_id)
     if data.grader_type not in ("deterministic", "model", "human"): raise HTTPException(422, "Invalid grader type")
+    threshold = data.config.get("pass_threshold", 1.0)
+    if not isinstance(threshold, (int, float)) or not 0 <= threshold <= 1: raise HTTPException(422, "pass_threshold must be from 0 to 1")
+    if data.grader_type == "model" and not data.config.get("rubric"): raise HTTPException(422, "Model graders require an explicit rubric")
+    if data.grader_type == "deterministic" and data.config.get("operator") not in {"equals", "contains", "exists", "tool_called", "numeric_tolerance"}:
+        raise HTTPException(422, "Unsupported deterministic grader operator")
     version = draft_version(db, suite.id, user); row = GraderSpec(suite_version_id=version.id, **data.model_dump())
     db.add(row); db.commit(); db.refresh(row); return dump(row)
 
@@ -363,13 +368,8 @@ def grade_deterministic(grader, output, trace):
     return (1.0 if passed else 0.0), f"{path or 'output'} {op} {'passed' if passed else 'failed'}"
 
 
-def execute_run(run_id: str):
-    from .runner import execute
-    execute(run_id)
-
-
 @router.post("/runs", status_code=202)
-def create_run(data: RunIn, bg: BackgroundTasks, db: Session = Depends(get_db), user: User = Depends(require_roles(*WRITERS))):
+def create_run(data: RunIn, db: Session = Depends(get_db), user: User = Depends(require_roles(*WRITERS))):
     version = db.get(SuiteVersion, data.suite_version_id); agent = db.get(AgentVersion, data.agent_version_id)
     if not version or not agent: raise HTTPException(404, "Suite version or agent not found")
     suite = db.get(EvalSuite, version.suite_id); scoped(db, EvalSuite, suite.id, user.organization_id)
@@ -382,7 +382,7 @@ def create_run(data: RunIn, bg: BackgroundTasks, db: Session = Depends(get_db), 
     for case in db.scalars(select(TaskCase).where(TaskCase.suite_version_id == version.id)):
         for n in range(1, data.repetitions + 1): db.add(Trial(run_id=row.id, case_id=case.id, repetition=n))
     audit(db, user, "eval_run", row.id, "queued", {"suite_version": version.version, "agent_version": agent.version})
-    db.commit(); run_id = row.id; bg.add_task(execute_run, run_id); return {"id": run_id, "status": "queued"}
+    db.commit(); return {"id": row.id, "status": "queued"}
 
 
 @router.get("/runs")
@@ -406,7 +406,9 @@ def review_trial(identity: str, data: ReviewIn, db: Session = Depends(get_db), u
     grade = grades[0] if grades else db.scalar(select(Grade).where(Grade.trial_id == trial.id, Grade.grader_type == "human"))
     if not grade:
         grade = Grade(trial_id=trial.id, grader_name="Human review", grader_type="human"); db.add(grade)
-    grade.score = data.score; grade.status = "passed" if data.score >= 1 else "failed"; grade.explanation = data.explanation; grade.reviewer_id = user.id; grade.reviewed_at = datetime.now(timezone.utc)
+    spec = db.get(GraderSpec, grade.grader_id) if grade.grader_id else None
+    pass_threshold = float((spec.config or {}).get("pass_threshold", 1.0)) if spec else 1.0
+    grade.score = data.score; grade.status = "passed" if data.score >= pass_threshold else "failed"; grade.explanation = data.explanation; grade.reviewer_id = user.id; grade.reviewed_at = datetime.now(timezone.utc)
     run_version = db.get(SuiteVersion, run.suite_version_id)
     required = db.scalars(select(GraderSpec).where(GraderSpec.suite_version_id == run_version.id, GraderSpec.required.is_(True))).all()
     grade_by_id = {g.grader_id: g for g in db.scalars(select(Grade).where(Grade.trial_id == trial.id, Grade.grader_id.is_not(None))).all()}
