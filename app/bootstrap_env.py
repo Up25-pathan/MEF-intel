@@ -1,4 +1,5 @@
 """One-time account setup from protected Render environment variables."""
+import logging
 import os
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -8,6 +9,7 @@ from .models import AuditEvent, BootstrapEvent, Organization, User
 from .security import hash_password
 
 ROLES = {"Administrator", "FDE Engineer", "SME Reviewer", "Release Approver", "Viewer"}
+logger = logging.getLogger(__name__)
 
 
 def apply_environment_bootstrap(db: Session, env: dict[str, str]) -> bool:
@@ -70,4 +72,7 @@ def bootstrap_from_environment() -> bool:
     if not os.getenv("SINAMONT_BOOTSTRAP_ID"):
         return False
     with SessionLocal.begin() as db:
-        return apply_environment_bootstrap(db, dict(os.environ))
+        completed = apply_environment_bootstrap(db, dict(os.environ))
+    if completed:
+        logger.info("One-time account bootstrap completed successfully")
+    return completed
