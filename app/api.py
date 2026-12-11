@@ -403,28 +403,73 @@ def review_trial(identity: str, data: ReviewIn, db: Session = Depends(get_db), u
     run = scoped(db, EvalRun, trial.run_id, user.organization_id)
     grades = db.scalars(select(Grade).where(Grade.trial_id == trial.id, Grade.grader_type == "human", Grade.status == "pending")).all()
     if len(grades) > 1: raise HTTPException(409, "Trial has multiple pending human graders; select a grader before review")
-    grade = grades[0] if grades else db.scalar(select(Grade).where(Grade.trial_id == trial.id, Grade.grader_type == "human"))
-    if not grade:
-        grade = Grade(trial_id=trial.id, grader_name="Human review", grader_type="human"); db.add(grade)
+    if not grades:
+        raise HTTPException(409, "This trial has no pending human grader to review")
+    return submit_human_review(grades[0], trial, run, data, db, user)
+
+
+@router.post("/grades/{identity}/review")
+def review_grade(identity: str, data: ReviewIn, db: Session = Depends(get_db), user: User = Depends(require_roles(*REVIEWERS))):
+    grade = db.get(Grade, identity)
+    if not grade or grade.grader_type != "human": raise HTTPException(404, "Human review not found")
+    if grade.status != "pending": raise HTTPException(409, "This human review has already been completed")
+    trial = db.get(Trial, grade.trial_id)
+    if not trial or trial.status != "completed": raise HTTPException(409, "Only completed trials can be reviewed")
+    run = scoped(db, EvalRun, trial.run_id, user.organization_id)
+    return submit_human_review(grade, trial, run, data, db, user)
+
+
+def submit_human_review(grade, trial, run, data, db, user):
+    if trial.status != "completed": raise HTTPException(409, "Only completed trials can be reviewed")
     spec = db.get(GraderSpec, grade.grader_id) if grade.grader_id else None
     pass_threshold = float((spec.config or {}).get("pass_threshold", 1.0)) if spec else 1.0
-    grade.score = data.score; grade.status = "passed" if data.score >= pass_threshold else "failed"; grade.explanation = data.explanation; grade.reviewer_id = user.id; grade.reviewed_at = datetime.now(timezone.utc)
+    grade.score = data.score
+    grade.status = "passed" if data.score >= pass_threshold else "failed"
+    grade.explanation = data.explanation
+    grade.reviewer_id = user.id
+    grade.reviewed_at = datetime.now(timezone.utc)
+    db.flush()
+
     run_version = db.get(SuiteVersion, run.suite_version_id)
-    required = db.scalars(select(GraderSpec).where(GraderSpec.suite_version_id == run_version.id, GraderSpec.required.is_(True))).all()
-    grade_by_id = {g.grader_id: g for g in db.scalars(select(Grade).where(Grade.trial_id == trial.id, Grade.grader_id.is_not(None))).all()}
-    trial.outcome = {**(trial.outcome or {}), "passed": all(g.id in grade_by_id and grade_by_id[g.id].status == "passed" for g in required), "graded": True}
-    all_trials = db.scalars(select(Trial).where(Trial.run_id == run.id)).all()
+    graders = db.scalars(select(GraderSpec).where(GraderSpec.suite_version_id == run_version.id)).all()
+    grades_by_trial = {}
+    for item in db.scalars(select(Grade).join(Trial).where(Trial.run_id == run.id)):
+        grades_by_trial.setdefault(item.trial_id, []).append(item)
+    all_trials = db.scalars(select(Trial).where(Trial.run_id == run.id).order_by(Trial.case_id, Trial.repetition)).all()
+    for item in all_trials:
+        item_grades = grades_by_trial.get(item.id, [])
+        by_grader = {g.grader_id: g for g in item_grades if g.grader_id is not None}
+        required = [g for g in graders if g.required]
+        statuses = [by_grader[g.id].status if g.id in by_grader else "pending" for g in required]
+        failed = any(status == "failed" for status in statuses)
+        pending = any(status not in {"passed", "failed"} for status in statuses)
+        passed = False if failed else (None if pending or not required else True)
+        scored = [g for g in item_grades if g.score is not None]
+        weight_total = sum((db.get(GraderSpec, g.grader_id).weight if g.grader_id else 1.0) for g in scored)
+        weighted = (sum(g.score * (db.get(GraderSpec, g.grader_id).weight if g.grader_id else 1.0) for g in scored) / weight_total) if weight_total else None
+        item.outcome = {**(item.outcome or {}), "passed": passed, "graded": not pending and bool(required), "weighted_score": weighted}
+
+    matrix = []
     grouped = {}
-    for item in all_trials: grouped.setdefault(item.case_id, []).append(item.outcome.get("passed") is True)
+    for item in all_trials:
+        grouped.setdefault(item.case_id, []).append(item.outcome.get("passed") is True)
     matrix = list(grouped.values())
-    run.summary = {**(run.summary or {}), "pass_at_1": sum(v[0] for v in matrix)/len(matrix) if matrix else None,
-                   "pass_at_k": sum(any(v) for v in matrix)/len(matrix) if matrix else None,
-                   "pass_pow_k": sum(all(v) for v in matrix)/len(matrix) if matrix else None}
-    run.summary["human_review_pending"] = db.scalar(select(func.count()).select_from(Grade).join(Trial).where(Trial.run_id == run.id, Grade.grader_type == "human", Grade.status == "pending")) or 0
-    run.summary["human_review_failed"] = db.scalar(select(func.count()).select_from(Grade).join(Trial).where(Trial.run_id == run.id, Grade.grader_type == "human", Grade.status == "failed")) or 0
+    summary = {**(run.summary or {}),
+        "pass_at_1": sum(values[0] for values in matrix) / len(matrix) if matrix else None,
+        "pass_at_k": sum(any(values) for values in matrix) / len(matrix) if matrix else None,
+        "pass_pow_k": sum(all(values) for values in matrix) / len(matrix) if matrix else None,
+        "ungraded_trials": sum(item.outcome.get("passed") is None for item in all_trials),
+        "human_review_pending": sum(g.grader_type == "human" and g.status == "pending" for rows in grades_by_trial.values() for g in rows),
+        "human_review_failed": sum(g.grader_type == "human" and g.status == "failed" for rows in grades_by_trial.values() for g in rows),
+    }
     criteria_row = db.get(AcceptanceCriteria, run.criteria_version_id) if run.criteria_version_id else None
-    if criteria_row: run.summary["acceptance"] = evaluate_acceptance(criteria_row.criteria, run.summary)
-    audit(db, user, "trial", trial.id, "human_reviewed", {"score": data.score}); db.commit(); return {**dump(grade), "run_id": run.id}
+    if criteria_row:
+        summary["acceptance"] = evaluate_acceptance(criteria_row.criteria, summary)
+    run.summary = summary
+    audit(db, user, "trial", trial.id, "human_reviewed", {"grade_id": grade.id, "score": data.score})
+    db.commit()
+    db.refresh(grade)
+    return {**dump(grade), "run_id": run.id}
 
 
 @router.get("/review-queue")
