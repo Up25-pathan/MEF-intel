@@ -60,8 +60,6 @@ def provider_call(agent, case, record_event, allow_tools=True):
             response=client.responses.create(model=agent.model,instructions=agent.instructions,previous_response_id=response.id,input=outputs,max_output_tokens=int((agent.settings or {}).get("max_output_tokens",2000)),tools=tools)
         else: raise RuntimeError("Tool call limit exceeded")
         raw=response.output_text
-        if response.usage:
-            total["input_tokens"]+=response.usage.input_tokens or 0;total["output_tokens"]+=response.usage.output_tokens or 0
     elif agent.provider=="anthropic":
         if not os.getenv("ANTHROPIC_API_KEY"):raise RuntimeError("ANTHROPIC_API_KEY is not configured on the API service")
         from anthropic import Anthropic

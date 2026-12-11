@@ -3,7 +3,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -388,6 +388,46 @@ def create_run(data: RunIn, db: Session = Depends(get_db), user: User = Depends(
 @router.get("/runs")
 def runs(db: Session = Depends(get_db), user: User = Depends(current_user)):
     return [dump(x) for x in db.scalars(select(EvalRun).where(EvalRun.organization_id == user.organization_id).order_by(EvalRun.created_at.desc()))]
+
+
+@router.get("/runs/compare")
+def compare_runs(run_ids: list[str] = Query(min_length=2, max_length=4), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    if len(set(run_ids)) != len(run_ids):
+        raise HTTPException(422, "Choose each evaluation run only once")
+    selected = db.scalars(select(EvalRun).where(EvalRun.id.in_(run_ids), EvalRun.organization_id == user.organization_id)).all()
+    if len(selected) != len(run_ids):
+        raise HTTPException(404, "One or more evaluation runs were not found")
+    if len({run.suite_version_id for run in selected}) != 1:
+        raise HTTPException(409, "Compare runs from the same frozen evaluation suite version")
+
+    by_id = {run.id: run for run in selected}
+    ordered_runs = [by_id[identity] for identity in run_ids]
+    agents = {run.id: db.get(AgentVersion, run.agent_version_id) for run in ordered_runs}
+    cases = db.scalars(select(TaskCase).where(TaskCase.suite_version_id == ordered_runs[0].suite_version_id).order_by(TaskCase.case_key)).all()
+    trials = db.scalars(select(Trial).where(Trial.run_id.in_(run_ids)).order_by(Trial.repetition)).all()
+    trial_groups = {}
+    for trial in trials:
+        trial_groups.setdefault((trial.run_id, trial.case_id), []).append(trial)
+
+    case_comparison = []
+    for case in cases:
+        results = []
+        for run in ordered_runs:
+            case_trials = trial_groups.get((run.id, case.id), [])
+            passed = sum(trial.outcome.get("passed") is True for trial in case_trials)
+            latency = [trial.metrics.get("latency_ms") for trial in case_trials if isinstance(trial.metrics.get("latency_ms"), (int, float))]
+            results.append({"run_id": run.id, "passed_trials": passed, "trial_count": len(case_trials),
+                            "pass_rate": passed / len(case_trials) if case_trials else None,
+                            "mean_latency_ms": sum(latency) / len(latency) if latency else None})
+        case_comparison.append({"case_key": case.case_key, "title": case.title, "category": case.category, "runs": results})
+
+    return {
+        "suite_version_id": ordered_runs[0].suite_version_id,
+        "runs": [{"id": run.id, "status": run.status, "created_at": run.created_at,
+                  "agent_version": dump(agents[run.id]) if agents[run.id] else None,
+                  "summary": run.summary or {}} for run in ordered_runs],
+        "cases": case_comparison,
+    }
 
 
 @router.get("/runs/{identity}")
