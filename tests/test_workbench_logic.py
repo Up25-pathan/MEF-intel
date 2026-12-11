@@ -4,7 +4,8 @@ from unittest.mock import patch
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from app.api import ReviewIn, compare_runs, evaluate_acceptance, grade_deterministic, submit_human_review
+from app.api import (ReviewIn, build_readiness_gaps, compare_runs, evaluate_acceptance,
+                     grade_deterministic, submit_human_review)
 from app.database import Base
 from app.bootstrap_env import apply_environment_bootstrap
 from app.models import (AcceptanceCriteria, AgentVersion, EvalRun, EvalSuite, Grade, GraderSpec,
@@ -14,6 +15,24 @@ from app.security import verify_password
 
 
 class WorkbenchLogicTests(unittest.TestCase):
+    def test_build_readiness_requires_technical_commercial_and_delivery_evidence(self):
+        evidence = {
+            "business_owner": "Operations lead", "current_workflow": "Current process", "target_outcome": "Reduce cycle time",
+            "systems_and_data": "ERP test access", "permissions_and_security": "Read-only, security owner assigned",
+            "evaluation_plan": "Reviewed 30 case set", "technical_fit": {key: "yes" for key in
+                ("orchestration", "judgment", "steerability", "verifiable_output", "clear_task")},
+            "commercial_case": {key: "documented" for key in
+                ("business_value", "volume_frequency", "error_tolerance", "compensating_controls", "durability")},
+            "delivery_readiness": {key: "confirmed" for key in
+                ("process_knowledge", "data_access", "people", "security_review")},
+        }
+        self.assertEqual(build_readiness_gaps(evidence), [])
+        del evidence["commercial_case"]["volume_frequency"]
+        evidence["technical_fit"]["judgment"] = "maybe"
+        gaps = build_readiness_gaps(evidence)
+        self.assertIn("commercial_case.volume_frequency", gaps)
+        self.assertIn("technical_fit.judgment", gaps)
+
     def test_environment_bootstrap_creates_accounts_once(self):
         engine = create_engine("sqlite://")
         Base.metadata.create_all(engine)

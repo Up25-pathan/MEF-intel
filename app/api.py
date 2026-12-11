@@ -1,7 +1,7 @@
 import os
 import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, EmailStr, Field
@@ -45,12 +45,16 @@ class UseCaseIn(BaseModel):
 
 class ReadinessIn(BaseModel):
     decision: str
+    solution_type: Literal["deterministic", "single_model_call", "hybrid_workflow", "multi_step_agent"] = "multi_step_agent"
     business_owner: str = Field(min_length=1)
     current_workflow: str = Field(min_length=1)
     target_outcome: str = Field(min_length=1)
     systems_and_data: str = Field(min_length=1)
     permissions_and_security: str = Field(min_length=1)
     evaluation_plan: str = Field(min_length=1)
+    technical_fit: dict[str, str] = Field(default_factory=dict)
+    commercial_case: dict[str, str] = Field(default_factory=dict)
+    delivery_readiness: dict[str, str] = Field(default_factory=dict)
     blockers: list[str] = Field(default_factory=list)
 
 
@@ -162,6 +166,28 @@ def evaluate_acceptance(criteria: dict, summary: dict):
     return {"passed": all(x["passed"] for x in results), "results": results}
 
 
+TECHNICAL_FIT_FIELDS = {"orchestration", "judgment", "steerability", "verifiable_output", "clear_task"}
+COMMERCIAL_CASE_FIELDS = {"business_value", "volume_frequency", "error_tolerance", "compensating_controls", "durability"}
+DELIVERY_READINESS_FIELDS = {"process_knowledge", "data_access", "people", "security_review"}
+
+
+def build_readiness_gaps(evidence: dict) -> list[str]:
+    gaps = [key for key in ("business_owner", "current_workflow", "target_outcome", "systems_and_data",
+                            "permissions_and_security", "evaluation_plan") if not str(evidence.get(key, "")).strip()]
+    for section, required in (("technical_fit", TECHNICAL_FIT_FIELDS),
+                              ("commercial_case", COMMERCIAL_CASE_FIELDS),
+                              ("delivery_readiness", DELIVERY_READINESS_FIELDS)):
+        answers = evidence.get(section) or {}
+        for field in sorted(required):
+            value = str(answers.get(field, "")).strip()
+            label = f"{section}.{field}"
+            if not value:
+                gaps.append(label)
+            elif section == "technical_fit" and value not in {"yes", "partly", "no"}:
+                gaps.append(label)
+    return gaps
+
+
 @router.post("/auth/login")
 def login(payload: Login, db: Session = Depends(get_db)):
     org = db.scalar(select(Organization).where(func.lower(Organization.name) == payload.organization.strip().lower()))
@@ -251,8 +277,10 @@ def readiness_decision(identity: str, data: ReadinessIn, db: Session = Depends(g
     if data.decision not in allowed: raise HTTPException(422, "Decision must be build, delay, redirect, or backlog")
     evidence = data.model_dump()
     if data.decision == "build":
-        missing = [key for key in ("business_owner", "current_workflow", "target_outcome", "systems_and_data", "permissions_and_security", "evaluation_plan") if not evidence.get(key, "").strip()]
-        if missing: raise HTTPException(409, "Build decision requires complete readiness evidence")
+        if data.solution_type == "deterministic":
+            raise HTTPException(409, "This workflow is marked deterministic; choose Redirect or document why it needs an AI solution")
+        missing = build_readiness_gaps(evidence)
+        if missing: raise HTTPException(409, "Build decision is missing required evidence: " + ", ".join(missing))
         if data.blockers: raise HTTPException(409, "Resolve readiness blockers before a Build decision")
     row.readiness = evidence; row.status = data.decision; row.business_owner = data.business_owner
     row.updated_at = datetime.now(timezone.utc)
