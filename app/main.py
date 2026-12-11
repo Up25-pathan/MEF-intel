@@ -2,11 +2,10 @@ import asyncio
 from datetime import datetime, timezone
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from . import models  # noqa: F401 - register every table before creating schema
+from . import models  # noqa: F401 - register every table before schema migrations
 from .api import router
 from .bootstrap_env import bootstrap_from_environment
 from .config import settings
-from .database import Base, engine
 from .database import SessionLocal
 from .models import EvalRun, Trial, User
 from sqlalchemy import select, update
@@ -22,7 +21,6 @@ app.include_router(router, prefix="/api/v1")
 def initialize():
     if len(settings.jwt_secret) < 32:
         raise RuntimeError("Set JWT_SECRET to a unique secret with at least 32 characters before starting the API")
-    Base.metadata.create_all(bind=engine)
     # Preserve account IDs/password hashes while translating the prior app's role names.
     with SessionLocal.begin() as db:
         role_map = {"Operator": "SME Reviewer", "Quality Engineer": "SME Reviewer",
